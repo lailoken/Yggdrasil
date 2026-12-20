@@ -93,15 +93,18 @@ namespace Yggdrasil
                     new AcceptableValueRange<float>(0f, 200f), new ConfigurationManagerAttributes { IsAdminOnly = true }));
             WindyDayChance = Config.Bind("Sound", "WindyDayChance", 0.6f,
                 new ConfigDescription("Up high, each day is either windy (like a clear day in the mountains) or quiet. Chance of a windy one.",
-                    new AcceptableValueRange<float>(0f, 1f)));
+                    new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes { IsAdminOnly = true }));
             NoExploreAbove = Config.Bind("General", "NoMapExploreAbove", 2000f,
                 new ConfigDescription("Above this height (metres) walking around doesn't reveal the map below you. 0 = off.",
-                    new AcceptableValueRange<float>(0f, 5000f)));
+                    new AcceptableValueRange<float>(0f, 5000f), new ConfigurationManagerAttributes { IsAdminOnly = true }));
             GroundClearance = Config.Bind("Shoots", "GroundClearance", 300f,
                 new ConfigDescription("No shoot reaches lower than this many metres above the ground or sea: big ones are shrunk to fit, small random ones left out.",
                     new AcceptableValueRange<float>(0f, 2000f), new ConfigurationManagerAttributes { IsAdminOnly = true }));
             TreeBarkOnShoots = Config.Bind("Shoots", "WorldTreeBark", true,
-                new ConfigDescription("Give the shoot trunks the world tree's own bark (off = the Mistlands shoot bark). Takes effect on the next world load (or ygg_fine)."));
+                new ConfigDescription("Give the shoot trunks the world tree's own bark (off = the Mistlands shoot bark). Takes effect on the next world load (or ygg_fine).", null, new ConfigurationManagerAttributes { IsAdminOnly = true }));
+            // All settings are admin-only and synced from the server by Jötunn (server is master). If the synced values
+            // change what the tree looks like or where it is solid, rebuild it so every player has the same tree.
+            SynchronizationManager.OnConfigurationSynchronized += (s, e) => RebuildIfChanged();
 
             CommandManager.Instance.AddConsoleCommand(new TeleportCommand());
             CommandManager.Instance.AddConsoleCommand(new InfoCommand());
@@ -222,6 +225,22 @@ namespace Yggdrasil
         internal static string Where(Vector3 p) => $"x {p.x:F0} z {p.z:F0}, height {p.y:F0}";
 
         // The branch lives in a bundle-loaded part of the scene, so give it a few seconds to appear.
+        /// <summary>The settings the tree's shape depends on (what must match between players).</summary>
+        internal static string TreeSettings() =>
+            $"{SolidTree.Value}|{FineThickness.Value}|{ShootsEnabled.Value}|{MaxShoots.Value}|{MinShootScale.Value}|{TipThickness.Value}|{GroundClearance.Value}|{TreeBarkOnShoots.Value}";
+
+        internal static string BuiltWith = "";
+
+        private static void RebuildIfChanged()
+        {
+            var tree = WorldTree.Current;
+            if (tree == null || TreeSettings() == BuiltWith) return;
+            Log.LogInfo("Server settings differ from the ones the tree was built with; rebuilding it");
+            var branch = tree.Branch;
+            tree.Destroy();
+            if (branch != null) WorldTree.Build(branch, FineThickness.Value);
+        }
+
         private IEnumerator BuildWhenReady()
         {
             for (int i = 0; i < 60; i++)

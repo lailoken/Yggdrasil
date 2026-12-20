@@ -19,6 +19,7 @@ Yggdrasil is published only by **lailoken**:
 - **No accidental mapping:** The map doesn't reveal the land far below while you're high on the tree.
 - **A reason to climb:** The tree isn't only scenery. There is a reason to make the long climb to its far western end, and to be ready for the journey. We won't spoil it.
 - **Respects your settings:** The full detail only shows close to the tree and within your game's draw distance. From farther away, and from the ground well away from the tree, you see the familiar tree in the sky.
+- **Config sync:** All settings are synced server → clients via Jötunn (admin-only config); the server is master.
 - **Version enforcement:** Uses [Jötunn](https://valheim.hexium.gg/mods/ValheimModding/Jotunn) for mod compatibility. Every player needs the mod, and servers kick clients without it or with an incompatible version (major.minor must match).
 
 ## Installation
@@ -42,6 +43,8 @@ The tree works in any world. The things that grow and live on the tree are place
 ## Configuration
 
 Settings live in `BepInEx/config/com.lailoken.yggdrasil.cfg`. The defaults are meant to be left alone; most players won't need to change anything.
+
+- **Server is master:** All settings are admin-only and synced from the server to every client via Jötunn, on connect and whenever an admin changes them in game (for example with Configuration Manager). If the synced settings change the tree's shape, each client rebuilds its tree, so everyone climbs the same tree.
 
 | Section | Setting | Default | What it does |
 |---|---|---|---|

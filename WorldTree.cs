@@ -92,6 +92,7 @@ namespace Yggdrasil
         internal static void Build(MeshFilter branch, float thickness)
         {
             var tree = new WorldTree { Branch = branch, Thickness = thickness };
+            YggdrasilPlugin.BuiltWith = YggdrasilPlugin.TreeSettings();
             bool ok = false;
             try { ok = tree.DoBuild(); }
             catch (System.Exception e) { YggdrasilPlugin.Log.LogError("Building the solid tree failed: " + e); }
