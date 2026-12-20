@@ -1,6 +1,6 @@
 # Yggdrasil
 
-![Icon](https://raw.githubusercontent.com/lailoken/Yggdrasil/main/icon.png)
+![Yggdrasil](https://raw.githubusercontent.com/lailoken/Yggdrasil/main/banner.png)
 
 A Valheim mod that turns the world tree in the sky into a real tree. Yggdrasil has hung over every Valheim world since day one, out of reach. With this mod it is solid: you can land on it, climb it, build on it and explore it, from its roots on the first shore to the tips of its highest branches.
 
@@ -64,6 +64,10 @@ Settings live in `BepInEx/config/com.lailoken.yggdrasil.cfg`. The defaults are m
 With `devcommands` on, `ygg_info` prints where you are and how the tree was placed, and `ygg_tp base` takes you to the foot of the trunk.
 
 ## Changelog
+
+### 1.0.1
+
+- README: banner image.
 
 ### 1.0.0
 

@@ -24,7 +24,7 @@ namespace Yggdrasil
     {
         public const string PluginGUID = "com.lailoken.yggdrasil";
         public const string PluginName = "Yggdrasil";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.0.1";
 
         /// <summary>Vanilla counts everything above 3000 m as "inside a dungeon" (dungeons sit ~5000 m above
         /// their entrance). The tree reaches 4645 m, so we move that line up to here.</summary>
