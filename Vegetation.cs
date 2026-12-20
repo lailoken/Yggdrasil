@@ -152,8 +152,10 @@ namespace Yggdrasil
         private void Update()
         {
             if (Time.time < _next) return;
-            _next = Time.time + Interval;
             var p = Player.m_localPlayer;
+            // Density grows from 1x at the eastern base to 3x at the western end: more tries and higher caps.
+            float density = p != null ? 1f + 2f * Towers.Progress(p.transform.position) : 1f;
+            _next = Time.time + Interval / density;
             var tree = WorldTree.Current;
             if (p == null || tree == null || !YggdrasilPlugin.Fancy || p.IsDead() || p.InInterior() || p.transform.position.y < MinHeight || ZNetScene.instance == null) return;
             if (!tree.FindTop(p.transform.position.x, p.transform.position.z, out _)) return; // only over the tree
@@ -167,8 +169,8 @@ namespace Yggdrasil
                 else if (n == "Gjall") gjall++;
             }
             string what = null;
-            if (seekers < 3 && Random.value < 0.6f) what = Random.value < 0.15f ? "SeekerBrute" : "Seeker";
-            else if (gjall < 1 && Random.value < 0.2f) what = "Gjall";
+            if (seekers < Mathf.RoundToInt(3f * density) && Random.value < 0.6f) what = Random.value < 0.15f ? "SeekerBrute" : "Seeker";
+            else if (gjall < Mathf.RoundToInt(density) && Random.value < 0.2f) what = "Gjall";
             if (what == null) return;
             var prefab = ZNetScene.instance.GetPrefab(what);
             if (prefab == null) return;
@@ -183,7 +185,6 @@ namespace Yggdrasil
                 var spawned = Object.Instantiate(prefab, pos, Quaternion.Euler(0f, Random.value * 360f, 0f));
                 int level = Towers.TreeLevel(pos);
                 if (level > 1) spawned.GetComponent<Character>()?.SetLevel(level);
-                YggdrasilPlugin.Log.LogInfo($"Spawned {what} on the tree at {YggdrasilPlugin.Where(pos)}");
                 return;
             }
         }
@@ -247,6 +248,32 @@ namespace Yggdrasil
                 foreach (var r in nv.GetComponentsInChildren<Renderer>())
                     if (r.enabled) { r.enabled = false; _hidden.Add(r); }
             }
+        }
+    }
+}
+
+namespace Yggdrasil
+{
+    /// <summary>
+    /// The first time a character stands on the tree above the clouds (where its forests grow), they get a biome
+    /// discovery message, like reaching a new biome. Remembered per character.
+    /// </summary>
+    internal class TreeDiscovery : MonoBehaviour
+    {
+        private const string Key = "Yggdrasil.Discovered";
+        private static readonly AccessTools.FieldRef<Character, Collider> GroundCollider = AccessTools.FieldRefAccess<Character, Collider>("m_lastGroundCollider");
+        private float _next;
+
+        private void Update()
+        {
+            if (Time.time < _next) return;
+            _next = Time.time + 1f;
+            var p = Player.m_localPlayer;
+            if (p == null || MessageHud.instance == null || p.m_customData.ContainsKey(Key)) return;
+            if (!p.IsOnGround() || p.transform.position.y < YggdrasilPlugin.AboveClouds) return;
+            if (!WorldTree.IsTree(GroundCollider(p))) return;
+            p.m_customData[Key] = "1";
+            MessageHud.instance.ShowBiomeFoundMsg("Yggdrasil", true);
         }
     }
 }

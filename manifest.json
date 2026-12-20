@@ -1,6 +1,6 @@
 {
     "name": "Yggdrasil",
-    "version_number": "1.0.1",
+    "version_number": "1.1.0",
     "website_url": "https://github.com/lailoken/Yggdrasil",
     "description": "Makes the world tree real: a colossal, solid tree you can climb, build on and explore, with living branches above the clouds.",
     "dependencies": [

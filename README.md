@@ -16,7 +16,8 @@ Yggdrasil is published only by **lailoken**:
 - **Within reach:** The tree is moved west until its trunk just touches the first land, so it stands on a real shore. Two great roots run from the trunk down into the land on either side, so you can walk up onto it without flying.
 - **Living branches:** The thin tips and flat leaf cards of the original model are replaced up close by giant living shoots, grown to fit the tree's own shape. The tops of the branches are overgrown with trees.
 - **Above the clouds:** Higher than the clouds, the weather is always clear and the haze is gone. There are no forest or swamp sounds up there, only the wind, and some days are calm. It gets cold above the clouds and freezing higher up, so dress for it.
-- **No accidental mapping:** The map doesn't reveal the land far below while you're high on the tree.
+- **No accidental mapping:** High on the tree the map doesn't reveal the land far below you, and traders and other marked places down there stay off the map until you pass them on the ground. Walking past them on the ground works as always.
+- **A place of its own:** The first time you set foot on the tree above the clouds, you discover it like a new biome.
 - **A reason to climb:** The tree isn't only scenery. There is a reason to make the long climb to its far western end, and to be ready for the journey. We won't spoil it.
 - **Respects your settings:** The full detail only shows close to the tree and within your game's draw distance. From farther away, and from the ground well away from the tree, you see the familiar tree in the sky.
 - **Config sync:** All settings are synced server → clients via Jötunn (admin-only config); the server is master.
@@ -49,7 +50,7 @@ Settings live in `BepInEx/config/com.lailoken.yggdrasil.cfg`. The defaults are m
 | Section | Setting | Default | What it does |
 |---|---|---|---|
 | General | SolidTree | true | Gives the tree collision. |
-| General | NoMapExploreAbove | 2000 | Height above which the map isn't revealed. |
+| General | NoMapExploreAbove | 2000 | Above this height (meters) the map isn't revealed below you, and marked places first seen from up there stay hidden until you pass them on the ground. 0 turns it off. |
 | General | ThinShootThickness | 0 | Advanced: hides parts of the original model thinner than this (meters). |
 | Shoots | Enabled | true | Grows the living shoots on the branches. |
 | Shoots | MaxShoots | 3000 | Upper limit on the number of shoots. |
@@ -64,6 +65,14 @@ Settings live in `BepInEx/config/com.lailoken.yggdrasil.cfg`. The defaults are m
 With `devcommands` on, `ygg_info` prints where you are and how the tree was placed, and `ygg_tp base` takes you to the foot of the trunk.
 
 ## Changelog
+
+### 1.1.0
+
+- Traders and other marked places first seen from high on the tree no longer appear on the map until you pass them on the ground (part of the existing NoMapExploreAbove setting).
+- A discovery message the first time you set foot on the tree above the clouds.
+- Both roots now reach land, and their bark flows upward.
+- Monsters can now hit players floating above them (with a feather cape, for example) instead of swinging underneath.
+- Balance changes and fixes.
 
 ### 1.0.1
 

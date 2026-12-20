@@ -101,28 +101,30 @@ namespace Yggdrasil
 
             _root = new GameObject("Yggdrasil_Plinths");
             var mesh = Plinth(ShootGrower.TreeMetersPerUv > 0f ? ShootGrower.TreeMetersPerUv : 1000f);
-            // Hræsvelgr's nest stands on a plinth of its own.
-            if (Eagle.HasNest) Eagle.Nest = PlinthTop(tree, Eagle.Nest);
+            // Hræsvelgr's nest stands on a plinth of its own, three times as wide and a metre lower.
+            var nestMesh = Plinth(ShootGrower.TreeMetersPerUv > 0f ? ShootGrower.TreeMetersPerUv : 1000f, PlinthRadius * 3f);
+            if (Eagle.HasNest) Eagle.Nest = PlinthTop(tree, Eagle.Nest, PlinthRadius * 3f) + Vector3.down * 1f;
             foreach (var site in Eagle.HasNest ? Sites.Concat(new[] { Eagle.Nest }) : Sites)
             {
+                var m = Eagle.HasNest && site == Eagle.Nest ? nestMesh : mesh;
                 var go = new GameObject("Plinth");
                 go.transform.SetParent(_root.transform, false);
                 go.transform.position = site;
                 go.layer = LayerMask.NameToLayer("static_solid");
-                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                go.AddComponent<MeshFilter>().sharedMesh = m;
                 go.AddComponent<MeshRenderer>().sharedMaterial = tree.BarkMaterial;
-                go.AddComponent<MeshCollider>().sharedMesh = mesh;
+                go.AddComponent<MeshCollider>().sharedMesh = m;
             }
 
             YggdrasilPlugin.Log.LogInfo($"Towers: {Sites.Count} sites (" + string.Join("; ", Sites.Select(s => $"ygg_tp {s.x:F0} {s.z:F0}")) + ")");
         }
 
         /// <summary>Plinth top over a spot: the highest bark under its flat top (so no bark pokes through), plus a hair.</summary>
-        private static Vector3 PlinthTop(WorldTree tree, Vector3 c)
+        private static Vector3 PlinthTop(WorldTree tree, Vector3 c, float radius = PlinthRadius)
         {
             float top = c.y;
             for (int k = 0; k < 16; k++)
-                for (float r = Footprint * 0.5f; r <= PlinthRadius; r += Footprint * 0.5f)
+                for (float r = Footprint * 0.5f; r <= radius; r += Footprint * 0.5f)
                 {
                     float a = k * Mathf.PI * 2f / 16f;
                     var from = new Vector3(c.x + Mathf.Cos(a) * r, c.y + 200f, c.z + Mathf.Sin(a) * r);
@@ -142,7 +144,7 @@ namespace Yggdrasil
 
         /// <summary>A flat-topped mound: flat out to PlinthRadius, then rounding off and falling away ever more
         /// steeply (exponential) down into the branch. UV'd at the tree's own metres-per-UV.</summary>
-        private static Mesh Plinth(float mpu)
+        private static Mesh Plinth(float mpu, float radius = PlinthRadius)
         {
             const int sides = 40, rings = 14;
             const float fall = 14f, k = 3.2f;            // horizontal reach of the slope; steepness growth
@@ -151,11 +153,11 @@ namespace Yggdrasil
             for (int ring = 1; ring <= rings; ring++)
             {
                 float r, y;
-                if (ring <= 3) { r = PlinthRadius * ring / 3f; y = 0f; }
+                if (ring <= 3) { r = radius * ring / 3f; y = 0f; }
                 else
                 {
                     float t = (ring - 3) / (float)(rings - 3);
-                    r = PlinthRadius + fall * t;
+                    r = radius + fall * t;
                     y = -PlinthDepth * (Mathf.Exp(k * t) - 1f) / (Mathf.Exp(k) - 1f);
                 }
                 for (int s2 = 0; s2 <= sides; s2++)
@@ -203,7 +205,6 @@ namespace Yggdrasil
                 int seed = WorldGenerator.instance.GetSeed() + zx * 4271 + zy * 9187;
                 var rot = Quaternion.Euler(0f, (i * 67) % 360, 0f);
                 AccessTools.Method(typeof(ZoneSystem), "SpawnLocation").Invoke(zs, new object[] { loc, seed, at, rot, mode, spawned ?? new List<GameObject>(), false });
-                YggdrasilPlugin.Log.LogInfo($"Tower {loc.m_prefabName} spawned at {YggdrasilPlugin.Where(at)}");
                 n++;
             }
             return n;

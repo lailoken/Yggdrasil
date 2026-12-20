@@ -40,14 +40,20 @@ namespace Yggdrasil
             {
                 // Upper side: far out to this side and well up.
                 var anchor = ring.OrderByDescending(p => side * (p.z - c.z) + 0.6f * (p.y - c.y)).First();
-                var dir = new Vector3(-0.25f, 0f, side).normalized; // out to the side, a little west towards the land
+                // Out to this side, searching a fan of directions (mostly sideways, leaning west towards the land)
+                // for the nearest land the root can reach without getting too steep.
                 float tan = Mathf.Tan(MaxSlope * Mathf.Deg2Rad);
-                Vector3 land = Vector3.zero;
-                for (float d = 200f; d < 8000f; d += 50f)
+                Vector3 land = Vector3.zero, dir = Vector3.zero;
+                float best = float.MaxValue;
+                for (float a = -70f; a <= 40f; a += 10f)                 // degrees; negative = towards the west
                 {
-                    var q = anchor + dir * d;
-                    float h = wg.GetHeight(q.x, q.z);
-                    if (h > water + 2f && d >= (anchor.y - h) / tan) { land = new Vector3(q.x, h, q.z); break; }
+                    var tryDir = new Vector3(Mathf.Sin(a * Mathf.Deg2Rad), 0f, side * Mathf.Cos(a * Mathf.Deg2Rad));
+                    for (float d = 200f; d < Mathf.Min(best, 8000f); d += 50f)
+                    {
+                        var q = anchor + tryDir * d;
+                        float h = wg.GetHeight(q.x, q.z);
+                        if (h > water + 2f && d >= (anchor.y - h) / tan) { land = new Vector3(q.x, h, q.z); dir = tryDir; best = d; break; }
+                    }
                 }
                 if (land == Vector3.zero)
                 {
@@ -141,7 +147,7 @@ namespace Yggdrasil
                 {
                     float ang = 2f * Mathf.PI * k / sides;
                     verts.Add(pts[i] + (Mathf.Cos(ang) * normal + Mathf.Sin(ang) * binormal) * r);
-                    uvs.Add(new Vector2(k / (float)sides * 2f * Mathf.PI * RMid / mpu, along / mpu));
+                    uvs.Add(new Vector2(k / (float)sides * 2f * Mathf.PI * RMid / mpu, -along / mpu)); // texture runs so its glow flows up the root
                 }
             }
             for (int i = 0; i < rings; i++)

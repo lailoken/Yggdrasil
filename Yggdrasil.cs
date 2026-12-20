@@ -24,7 +24,7 @@ namespace Yggdrasil
     {
         public const string PluginGUID = "com.lailoken.yggdrasil";
         public const string PluginName = "Yggdrasil";
-        public const string PluginVersion = "1.0.1";
+        public const string PluginVersion = "1.1.0";
 
         /// <summary>Vanilla counts everything above 3000 m as "inside a dungeon" (dungeons sit ~5000 m above
         /// their entrance). The tree reaches 4645 m, so we move that line up to here.</summary>
@@ -59,8 +59,9 @@ namespace Yggdrasil
         internal static BepInEx.Logging.ManualLogSource Log;
         internal static ConfigEntry<bool> SolidTree;
         internal static ConfigEntry<float> FineThickness;
-        /// <summary>TEMPORARY, for testing: devcommands and debugmode on at world start. Remove before release.</summary>
-        internal const bool AutoDev = false;
+        /// <summary>For testing: devcommands and debugmode on at world start, only when a file named
+        /// "yggdrasil.dev" exists in BepInEx/config (the test profile has one; players don't).</summary>
+        internal static bool AutoDev => System.IO.File.Exists(System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "yggdrasil.dev"));
         internal static ConfigEntry<float> NoExploreAbove;
         internal static ConfigEntry<float> WindyDayChance;
         internal static ConfigEntry<bool> ShootsEnabled;
@@ -95,7 +96,8 @@ namespace Yggdrasil
                 new ConfigDescription("Up high, each day is either windy (like a clear day in the mountains) or quiet. Chance of a windy one.",
                     new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes { IsAdminOnly = true }));
             NoExploreAbove = Config.Bind("General", "NoMapExploreAbove", 2000f,
-                new ConfigDescription("Above this height (metres) walking around doesn't reveal the map below you. 0 = off.",
+                new ConfigDescription("Above this height (metres) walking around doesn't reveal the map below you, and marked places down there (traders and other sites) " +
+                                      "that come into range while you're up there stay off the map until you pass them on the ground. 0 = off.",
                     new AcceptableValueRange<float>(0f, 5000f), new ConfigurationManagerAttributes { IsAdminOnly = true }));
             GroundClearance = Config.Bind("Shoots", "GroundClearance", 300f,
                 new ConfigDescription("No shoot reaches lower than this many metres above the ground or sea: big ones are shrunk to fit, small random ones left out.",
@@ -115,12 +117,20 @@ namespace Yggdrasil
             CommandManager.Instance.AddConsoleCommand(new TowersCommand());
             CommandManager.Instance.AddConsoleCommand(new EagleCommand());
             CommandManager.Instance.AddConsoleCommand(new PowerCommand());
+            CommandManager.Instance.AddConsoleCommand(new MapResetCommand());
             Eagle.Register();
             gameObject.AddComponent<TreeSpawner>();
             gameObject.AddComponent<TreeLook>();
+            gameObject.AddComponent<TreeDiscovery>();
 
             new Harmony(PluginGUID).PatchAll();
             Log.LogInfo($"{PluginName} {PluginVersion} loaded");
+        }
+
+        private static System.Collections.IEnumerator GodWhenReady()
+        {
+            while (Player.m_localPlayer == null) yield return new WaitForSeconds(1f);
+            Player.m_localPlayer.SetGodMode(true);
         }
 
         [HarmonyPatch(typeof(Game), "Start")]
@@ -132,7 +142,8 @@ namespace Yggdrasil
                 {
                     Terminal.m_cheat = true;
                     Player.m_debugMode = true;
-                    Log.LogInfo("Development: devcommands and debugmode on");
+                    Log.LogInfo("Development: devcommands, debugmode and god mode on");
+                    Instance.StartCoroutine(GodWhenReady());
                 }
                 if (SolidTree.Value)
                     Instance.StartCoroutine(Instance.BuildWhenReady());
@@ -183,6 +194,80 @@ namespace Yggdrasil
             {
                 float h = NoExploreAbove.Value;
                 return h <= 0f || player == null || player.transform.position.y <= h;
+            }
+        }
+
+        // Marked places (traders, ...) that first come into range while you're high up (above NoMapExploreAbove)
+        // stay off your map until you pass near them on the ground. Places seen any other way show as usual.
+        // Kept per character and world, so it survives relogging. Only the local map is filtered.
+        [HarmonyPatch(typeof(Minimap), "UpdateLocationPins")]
+        private static class LocationPinsPatch
+        {
+            internal static bool Active;
+            private static void Prefix() => Active = true;
+            private static void Finalizer() => Active = false;
+        }
+
+        [HarmonyPatch(typeof(ZoneSystem), "GetLocationIcons")]
+        private static class HideIconsSeenFromAbove
+        {
+            private const float NearOnGround = 300f;
+            private static readonly HashSet<string> Known = new HashSet<string>();
+            private static HashSet<string> _hidden;
+            private static string _key;
+            private static Player _player;
+            private static float _since;
+
+            private static string Id(Vector3 p) => $"{Mathf.RoundToInt(p.x)},{Mathf.RoundToInt(p.z)}";
+
+            /// <summary>For testing: hide every marked place, as if all were first seen from above.</summary>
+            internal static int HideAll()
+            {
+                var player = Player.m_localPlayer;
+                if (player == null || _hidden == null || ZoneSystem.instance == null) return 0;
+                var icons = new Dictionary<Vector3, string>();
+                ZoneSystem.instance.GetLocationIcons(icons);
+                foreach (var p in icons.Keys) { _hidden.Add(Id(p)); Known.Add(Id(p)); }
+                player.m_customData[_key] = string.Join(";", _hidden);
+                if (Minimap.instance != null) Traverse.Create(Minimap.instance).Field("m_updateLocationsTimer").SetValue(0f);
+                return icons.Count;
+            }
+
+            private static void Postfix(Dictionary<Vector3, string> icons)
+            {
+                var player = Player.m_localPlayer;
+                if (!LocationPinsPatch.Active || player == null || ZNet.instance == null) return;
+                if (player != _player)                                   // new session or character: load its list
+                {
+                    _player = player;
+                    _since = Time.time;
+                    Known.Clear();
+                    _key = "Yggdrasil.HiddenIcons." + ZNet.instance.GetWorldUID();
+                    _hidden = new HashSet<string>();
+                    if (player.m_customData.TryGetValue(_key, out var saved))
+                        foreach (var id in saved.Split(new[] { ';' }, System.StringSplitOptions.RemoveEmptyEntries)) _hidden.Add(id);
+                    foreach (var p in icons.Keys) Known.Add(Id(p));     // what's there on arrival counts as seen
+                    foreach (var id in _hidden) Known.Add(id);
+                }
+                float limit = NoExploreAbove.Value;
+                var pos = player.transform.position;
+                // (the first moments after arriving don't count: the map's places are still coming in from the server)
+                bool high = limit > 0f && pos.y > limit && Time.time - _since > 20f;
+                bool changed = false;
+                foreach (var p in icons.Keys)
+                {
+                    var id = Id(p);
+                    if (Known.Add(id) && high) { _hidden.Add(id); changed = true; }
+                    if (!high && _hidden.Contains(id) && new Vector2(p.x - pos.x, p.z - pos.z).magnitude < NearOnGround)
+                    {
+                        _hidden.Remove(id);                              // passed it on the ground
+                        changed = true;
+                    }
+                }
+                if (changed) player.m_customData[_key] = string.Join(";", _hidden);
+                if (_hidden.Count == 0) return;
+                foreach (var p in icons.Keys.ToList())
+                    if (_hidden.Contains(Id(p))) icons.Remove(p);
             }
         }
 
@@ -367,6 +452,19 @@ namespace Yggdrasil
                 if (args.Length >= 1 && args[0] == "give") p.SetGuardianPower(Eagle.PowerName);
                 p.m_guardianPowerCooldown = 0f;
                 Console.instance.Print("Forsaken power cooldown reset");
+            }
+        }
+
+        private class MapResetCommand : ConsoleCommand
+        {
+            public override string Name => "ygg_mapreset";
+            public override string Help => "For testing: reset map exploration (like resetmap) and hide every marked place (traders etc.) until you pass it on the ground";
+            public override bool IsCheat => true;
+            public override void Run(string[] args)
+            {
+                Minimap.instance?.Reset();
+                int n = HideIconsSeenFromAbove.HideAll();
+                Console.instance.Print($"Map reset; {n} marked places hidden");
             }
         }
 

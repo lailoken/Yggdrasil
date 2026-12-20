@@ -20,7 +20,6 @@ namespace Yggdrasil
         private const float Scale = 7f;
         internal const float TowerFree = 230f;   // no Dvergr tower within 200 m of the nest (plus a tower's own size)
         internal const float PlantFree = 60f;
-        private const int EggsNeeded = 3;
         // The nest's spot on the tree, in vanilla coordinates (chosen in game), so it moves with the tree.
         private static readonly Vector3 NestVanilla = new Vector3(-8624f + 5940f, 3001f, -1207f);
 
@@ -63,6 +62,13 @@ namespace Yggdrasil
             try
             {
                 var trophy = CloneItem(TrophyName, "TrophyVolture", "Hræsvelgr trophy", "The head of the wind-eagle from the top of the world tree.");
+                if (trophy != null)
+                {
+                    // Icon: darker brown with more contrast (the model itself is recoloured in CreateBoss).
+                    var tsh = trophy.GetComponent<ItemDrop>().m_itemData.m_shared;
+                    tsh.m_icons = tsh.m_icons.Select(s2 => BrownSprite(s2, false, 0.1f)).ToArray();   // darker, more contrast
+                    tsh.m_description = "The head of the wind-eagle from the top of the world tree.";
+                }
                 var feather = CloneItem(FeatherName, "Feathers", "Hræsvelgr feather", "A feather from the wind-eagle. Light as air; it wants to go up.");
                 if (feather != null)
                 {
@@ -90,62 +96,122 @@ namespace Yggdrasil
         }
 
         /// <summary>The Hræsvelgr cape: a brown feather cape that lets you hover and climb (see Glide).</summary>
+        /// <summary>Damage to a player: without chop and pickaxe (which only hit trees, rocks and buildings).</summary>
+        private const float CloseHitMax = 180f, ShardHitMax = 90f;
+
+        /// <summary>What one hit of a weapon does to a player, its attack's own multiplier included.</summary>
+        private static float Effective(ItemDrop.ItemData.SharedData sh) => Hurt(sh.m_damages) * (sh.m_attack != null ? sh.m_attack.m_damageMultiplier : 1f);
+
+        /// <summary>Folds an attack's damage multipliers into its damage (and drops the ones that grow as the boss
+        /// gets hurt), so the damage numbers are what you get.</summary>
+        private static void Flatten(ItemDrop.ItemData.SharedData sh)
+        {
+            var at = sh.m_attack;
+            if (at == null) return;
+            sh.m_damages.Modify(at.m_damageMultiplier);
+            at.m_damageMultiplier = 1f;
+            at.m_damageMultiplierPerMissingHP = 0f;
+            at.m_damageMultiplierByTotalHealthMissing = 0f;
+            at.m_lastChainDamageMultiplier = 1f;
+        }
+
+        /// <summary>A copy of a projectile whose own hit effects (like the ice crystals Moder's spit leaves) are
+        /// scaled down like the attack, and capped like a close blow.</summary>
+        private static GameObject TameProjectile(GameObject src, float f)
+        {
+            var copy = PrefabManager.Instance.CreateClonedPrefab(src.name + "_" + BossName, src);
+            var pr = copy.GetComponent<Projectile>();
+            if (pr == null) return copy;
+            GameObject Tame(GameObject spawn)
+            {
+                if (spawn == null) return null;
+                var aoes = spawn.GetComponentsInChildren<Aoe>(true);
+                var projectiles = spawn.GetComponentsInChildren<Projectile>(true);
+                if (aoes.Length == 0 && projectiles.Length == 0) return spawn;
+                var c = PrefabManager.Instance.CreateClonedPrefab(spawn.name + "_" + BossName, spawn);
+                foreach (var a in c.GetComponentsInChildren<Aoe>(true))
+                {
+                    float before = Hurt(a.m_damage);
+                    a.m_damage.Modify(f);
+                    if (Hurt(a.m_damage) > CloseHitMax) a.m_damage.Modify(CloseHitMax / Hurt(a.m_damage));
+                }
+                foreach (var p in c.GetComponentsInChildren<Projectile>(true))
+                {
+                    float before = Hurt(p.m_damage);
+                    p.m_damage.Modify(f);
+                    if (Hurt(p.m_damage) > CloseHitMax) p.m_damage.Modify(CloseHitMax / Hurt(p.m_damage));
+                }
+                PrefabManager.Instance.AddPrefab(new CustomPrefab(c, false));
+                return c;
+            }
+            pr.m_spawnOnHit = Tame(pr.m_spawnOnHit);
+            for (int i = 0; i < pr.m_randomSpawnOnHit.Count; i++) pr.m_randomSpawnOnHit[i] = Tame(pr.m_randomSpawnOnHit[i]);
+            PrefabManager.Instance.AddPrefab(new CustomPrefab(copy, false));
+            return copy;
+        }
+        private static float Hurt(HitData.DamageTypes d) => d.m_damage + d.m_blunt + d.m_slash + d.m_pierce + d.m_fire + d.m_frost + d.m_lightning + d.m_poison + d.m_spirit;
+
         private static void CreateCape(GameObject feather)
         {
             var cape = PrefabManager.Instance.CreateClonedPrefab(Glide.CapeName, "CapeFeather");
             if (cape == null) { YggdrasilPlugin.Log.LogWarning("No CapeFeather to clone"); return; }
             var sh = cape.GetComponent<ItemDrop>().m_itemData.m_shared;
             sh.m_name = "Hræsvelgr cape";
-            sh.m_description = "Wings of the wind-eagle. Hover in the air; hold crouch to sink, hold jump to climb.";
+            sh.m_description = "Wings of the wind-eagle. Float down slowly; hold crouch to dive, hold jump to climb.";
             sh.m_icons = sh.m_icons.Select(BrownSprite).ToArray();
             Recolour(cape, 0.6f);
 
             var se = ScriptableObject.CreateInstance<SE_Stats>();
             se.name = Glide.CapeEffect;
             se.m_name = "Hræsvelgr's wings";
-            se.m_tooltip = "Hover in the air. Crouch: sink. Jump: climb (uses stamina). No fall damage.";
+            // Listed like the feather cape's own stats (the fall damage and jump stamina lines come from the stats).
+            string O(string v) => "<color=orange>" + v + "</color>";
+            se.m_tooltip = $"Float down: {O(Glide.FloatSpeed + "m/s")}\nDive (crouch): {O(Glide.SinkSpeed + "m/s")}\n" +
+                           $"Climb (jump): {O(Glide.ClimbSpeed + "m/s")}, {O(Glide.ClimbStaminaPerSecond + " stamina/s")}\nNo stamina regeneration in the air";
             se.m_fallDamageModifier = -1f;
+            var featherSe = PrefabManager.Instance.GetPrefab("CapeFeather")?.GetComponent<ItemDrop>()?.m_itemData.m_shared.m_equipStatusEffect as SE_Stats;
+            se.m_jumpStaminaUseModifier = featherSe != null ? featherSe.m_jumpStaminaUseModifier : -0.2f;
             if (sh.m_icons.Length > 0) se.m_icon = sh.m_icons[0];
             ItemManager.Instance.AddStatusEffect(new CustomStatusEffect(se, false));
             sh.m_equipStatusEffect = se;
 
+            // Weak to fire, not very weak like the feather cape.
+            for (int i = 0; i < sh.m_damageModifiers.Count; i++)
+                if (sh.m_damageModifiers[i].m_type == HitData.DamageType.Fire && sh.m_damageModifiers[i].m_modifier == HitData.DamageModifier.VeryWeak)
+                    sh.m_damageModifiers[i] = new HitData.DamageModPair { m_type = HitData.DamageType.Fire, m_modifier = HitData.DamageModifier.Weak };
+
+            // Twice the feather cape's armour, at every level.
+            sh.m_armor *= 2f;
+            sh.m_armorPerLevel *= 2f;
+
+            // Made from a feather cape and one Hræsvelgr feather; upgraded (levels 2 to 4) with what the feather
+            // cape's own upgrades cost.
+            var reqs = new List<RequirementConfig> { new RequirementConfig("CapeFeather", 1), new RequirementConfig(FeatherName, 1) };
+            var vanilla = Resources.FindObjectsOfTypeAll<Recipe>().FirstOrDefault(r => r.m_item != null && r.m_item.name == "CapeFeather");
+            if (vanilla != null)
+                foreach (var r in vanilla.m_resources)
+                    if (r.m_resItem != null && r.m_amountPerLevel > 0)
+                        reqs.Add(new RequirementConfig(r.m_resItem.name, 0, r.m_amountPerLevel));
             ItemManager.Instance.AddItem(new CustomItem(cape, false, new ItemConfig
             {
                 CraftingStation = CraftingStations.GaldrTable,
-                Requirements = new[] { new RequirementConfig("CapeFeather", 1), new RequirementConfig(FeatherName, 3) },
+                Requirements = reqs.ToArray(),
             }));
         }
 
-        private static void DumpMaterials(GameObject go)
-        {
-            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
-                foreach (var m in r.sharedMaterials)
-                {
-                    if (m == null) continue;
-                    var parts = new List<string>();
-                    var sh = m.shader;
-                    for (int i = 0; i < sh.GetPropertyCount(); i++)
-                    {
-                        var n = sh.GetPropertyName(i);
-                        var t = sh.GetPropertyType(i);
-                        if (t == UnityEngine.Rendering.ShaderPropertyType.Texture) parts.Add(n + "=" + (m.GetTexture(n) != null ? m.GetTexture(n).name : "-"));
-                        else if (t == UnityEngine.Rendering.ShaderPropertyType.Color) parts.Add(n + "=" + m.GetColor(n));
-                    }
-                    YggdrasilPlugin.Log.LogInfo($"[mat] {go.name}/{r.name} ({r.GetType().Name}) {m.name} shader {sh.name}: " + string.Join(", ", parts));
-                }
-        }
+        private static SE_Stats _power;
 
         private static void CreatePower(GameObject trophy)
         {
             var se = ScriptableObject.CreateInstance<SE_Stats>();
+            _power = se;
             se.name = PowerName;
             se.m_name = "Hræsvelgr";
-            se.m_tooltip = "Wind beneath you: hover in the air; jump for a gust upwards and hold jump to climb, at no stamina cost; crouch to sink. Stronger with Hræsvelgr's cape. No fall damage.";
+            se.m_tooltip = "Wind beneath you: your stamina keeps regenerating while you are in the air, even as you use it.";
             se.m_startMessage = "The wind holds you up";
             se.m_startMessageType = MessageHud.MessageType.Center;
             se.m_ttl = 300f;
             se.m_cooldown = 1200f;
-            se.m_fallDamageModifier = -1f;
             var icons = trophy != null ? trophy.GetComponent<ItemDrop>().m_itemData.m_shared.m_icons : null;
             if (icons != null && icons.Length > 0) se.m_icon = icons[0];
             ItemManager.Instance.AddStatusEffect(new CustomStatusEffect(se, false));
@@ -160,7 +226,22 @@ namespace Yggdrasil
             var c = boss.GetComponent<Character>();
             c.m_name = "Hræsvelgr";
             c.m_boss = true;
-            c.m_health = 12000f;
+            // Not shy of fire, unlike a Volture; weak to it, though. Immune to frost, resistant to poison.
+            var dm = c.m_damageModifiers;
+            dm.m_fire = HitData.DamageModifier.Weak;
+            dm.m_frost = HitData.DamageModifier.Immune;          // he lives in the cold at the top of the world
+            dm.m_poison = HitData.DamageModifier.Resistant;
+            c.m_damageModifiers = dm;
+            var fearAi = boss.GetComponent<MonsterAI>();
+            if (fearAi != null)
+            {
+                fearAi.m_afraidOfFire = false;
+                fearAi.m_avoidFire = false;
+                fearAi.m_fleeIfLowHealth = 0f;
+            }
+            // As tough as Yagluth.
+            var yagluth = PrefabManager.Instance.GetPrefab("GoblinKing")?.GetComponent<Character>();
+            c.m_health = yagluth != null ? yagluth.m_health : 10000f;
             c.m_defeatSetGlobalKey = DefeatedKey;
             c.m_faction = Character.Faction.Boss;
 
@@ -173,6 +254,27 @@ namespace Yggdrasil
                 if (ai is MonsterAI m) { m.m_alertRange = 250f; m.m_maxChaseDistance = 0f; m.m_enableHuntPlayer = true; }
                 ai.m_flyAltitudeMax *= 2f;      // keep its low pass low, so it comes down to you
                 ai.m_flyAbsMinAltitude = 0f;
+                // Lands and takes off again like Moder (on the ground it uses her bite and claws).
+                var moderAi = PrefabManager.Instance.GetPrefab("Dragon")?.GetComponent<BaseAI>();
+                if (moderAi != null)
+                {
+                    ai.m_randomFly = true;
+                    ai.m_chanceToTakeoff = moderAi.m_chanceToTakeoff;
+                    ai.m_chanceToLand = moderAi.m_chanceToLand;
+                    ai.m_groundDuration = moderAi.m_groundDuration;
+                    ai.m_airDuration = moderAi.m_airDuration;
+                    ai.m_takeoffTime = moderAi.m_takeoffTime;
+                }
+                ai.m_maxLandAltitude = Mathf.Max(ai.m_maxLandAltitude, moderAi != null ? moderAi.m_maxLandAltitude : 0f) * 3f;   // it is big: "low enough to land" is higher
+            }
+
+            float queenHit = 0f;
+            var queen = PrefabManager.Instance.GetPrefab("SeekerQueen")?.GetComponent<Humanoid>();
+            if (queen != null && queen.m_defaultItems != null)
+            {
+                var hits = queen.m_defaultItems.Where(x => x != null).Select(x => x.GetComponent<ItemDrop>()?.m_itemData.m_shared)
+                    .Where(x => x != null && Effective(x) > 0f).Select(Effective).ToList();
+                if (hits.Count > 0) queenHit = hits.Average();
             }
 
             // Its attacks, scaled to its size (cloned so the ordinary Volture is unchanged).
@@ -187,34 +289,138 @@ namespace Yggdrasil
                     var at = sh.m_attack;
                     if (at != null)
                     {
-                        YggdrasilPlugin.Log.LogInfo($"Hræsvelgr attack {x.name}: type {at.m_attackType}, joint '{at.m_attackOriginJoint}', range {at.m_attackRange}, height {at.m_attackHeight}, " +
-                                                    $"width {at.m_attackRayWidth}+{at.m_attackRayWidthCharExtra}, charH {at.m_attackHeightChar1}/{at.m_attackHeightChar2}, maxY {at.m_maxYAngle}, angle {at.m_attackAngle}, " +
-                                                    $"ai range {sh.m_aiAttackRange} min {sh.m_aiAttackRangeMin} maxAngle {sh.m_aiAttackMaxAngle}");
                         at.m_attackRange *= Scale; at.m_attackHeight *= Scale; at.m_attackOffset *= Scale;
                         at.m_attackRayWidth *= Scale; at.m_attackRayWidthCharExtra *= Scale;
                         at.m_attackHeightChar1 *= Scale; at.m_attackHeightChar2 *= Scale;
                         at.m_maxYAngle = Mathf.Max(at.m_maxYAngle, 70f);          // it is far above you: let it strike down
                         at.m_attackAngle = Mathf.Max(at.m_attackAngle, 120f);
+                        at.m_attackRange = Mathf.Max(at.m_attackRange, 15f);           // it strikes from up to ~12 m off
                     }
                     sh.m_aiAttackMaxAngle = Mathf.Max(sh.m_aiAttackMaxAngle, 30f);
-                    sh.m_damages.Modify(4f);
                     ItemManager.Instance.AddItem(new CustomItem(w, false));
                     return w;
                 }).ToArray();
 
+            // Moder's attacks (her ice spit and frost breath, her bite), done with the eagle's own strike animation,
+            // all scaled together so that on average they hit as hard as the Queen's.
+            if (h != null && h.m_defaultItems != null && h.m_defaultItems.Length > 0)
+            {
+                var talons = h.m_defaultItems[0].GetComponent<ItemDrop>().m_itemData.m_shared;
+                var moder = PrefabManager.Instance.GetPrefab("Dragon")?.GetComponent<Humanoid>();
+                var moderItems = moder?.m_defaultItems?.Where(x => x != null && x.GetComponent<ItemDrop>() != null
+                                  && Hurt(x.GetComponent<ItemDrop>().m_itemData.m_shared.m_damages) > 0f).ToList() ?? new List<GameObject>();   // (not her taunt)
+                var moderHits = moderItems.Select(x => Effective(x.GetComponent<ItemDrop>().m_itemData.m_shared)).ToList();
+                float f = moderHits.Count > 0 && queenHit > 0f ? queenHit / moderHits.Average() : 1f;
+                var list = new List<GameObject>();
+                foreach (var x in moderItems)
+                {
+                    var w = PrefabManager.Instance.CreateClonedPrefab(x.name + "_" + BossName, x);
+                    var sh = w.GetComponent<ItemDrop>().m_itemData.m_shared;
+                    Flatten(sh);
+                    var at = sh.m_attack;
+                    if (at != null)
+                    {
+                        at.m_attackAnimation = talons.m_attack.m_attackAnimation;
+                        at.m_attackRandomAnimations = talons.m_attack.m_attackRandomAnimations;
+                        at.m_attackChainLevels = talons.m_attack.m_attackChainLevels;
+                        at.m_attackOriginJoint = talons.m_attack.m_attackOriginJoint;
+                        at.m_maxYAngle = Mathf.Max(at.m_maxYAngle, 70f);
+                        if (at.m_attackProjectile != null) at.m_attackProjectile = TameProjectile(at.m_attackProjectile, f);
+                    }
+                    sh.m_aiAttackMaxAngle = Mathf.Max(sh.m_aiAttackMaxAngle, 30f);
+                    sh.m_damages.Modify(f);
+                    // Close blows reach well past where the AI decides to strike (it keeps moving while it winds up),
+                    // and sweep wide enough to catch you when it isn't facing you exactly.
+                    if (at != null && at.m_attackType != Attack.AttackType.Projectile)
+                    {
+                        at.m_attackRange = Mathf.Max(at.m_attackRange, sh.m_aiAttackRange * 1.8f);
+                        at.m_attackRayWidth *= 1.5f;
+                        at.m_attackAngle = Mathf.Max(at.m_attackAngle, 60f);
+                        sh.m_aiAttackMaxAngle = Mathf.Min(sh.m_aiAttackMaxAngle, 20f);
+                    }
+                    // Each ice shard of the volley no harder than a claw.
+                    if (at != null && at.m_attackType == Attack.AttackType.Projectile && Hurt(sh.m_damages) > ShardHitMax)
+                        sh.m_damages.Modify(ShardHitMax / Hurt(sh.m_damages));
+                    // Close blows (bite, claws, breath) no harder than a heavy Mistlands hit.
+                    if (at != null && at.m_attackType != Attack.AttackType.Projectile && Hurt(sh.m_damages) > CloseHitMax)
+                        sh.m_damages.Modify(CloseHitMax / Hurt(sh.m_damages));
+                    ItemManager.Instance.AddItem(new CustomItem(w, false));
+                    list.Add(w);
+                }
+                // Its own talons: as hard as Moder's (scaled) close attacks, or the Queen's average.
+                var close = list.Select(w => w.GetComponent<ItemDrop>().m_itemData.m_shared).Where(x => x.m_attack != null && x.m_attack.m_attackType != Attack.AttackType.Projectile && Hurt(x.m_damages) > 0f).ToList();
+                float talonHit = close.Count > 0 ? close.Average(x => Hurt(x.m_damages)) : queenHit;
+                Flatten(talons);
+                float own = Hurt(talons.m_damages);
+                if (own > 0f && talonHit > 0f) talons.m_damages.Modify(talonHit / own);
+                list.Insert(0, h.m_defaultItems[0]);
+                // 15% softer all round; and the ice volley comes less often.
+                foreach (var w in list)
+                {
+                    var sh = w.GetComponent<ItemDrop>().m_itemData.m_shared;
+                    sh.m_damages.Modify(0.85f);
+                    if (sh.m_attack != null && sh.m_attack.m_attackType == Attack.AttackType.Projectile)
+                        sh.m_aiAttackInterval = Mathf.Max(sh.m_aiAttackInterval * 2.5f, 20f);
+                }
+                h.m_defaultItems = list.ToArray();
+            }
+
             var drop = boss.GetComponent<CharacterDrop>() ?? boss.AddComponent<CharacterDrop>();
             drop.m_drops = new List<CharacterDrop.Drop>();
             if (trophy != null) drop.m_drops.Add(new CharacterDrop.Drop { m_prefab = trophy, m_amountMin = 1, m_amountMax = 1, m_chance = 1f, m_levelMultiplier = false });
-            if (feather != null) drop.m_drops.Add(new CharacterDrop.Drop { m_prefab = feather, m_amountMin = 3, m_amountMax = 3, m_chance = 1f, m_onePerPlayer = true, m_levelMultiplier = false });
+            if (feather != null) drop.m_drops.Add(new CharacterDrop.Drop { m_prefab = feather, m_amountMin = 1, m_amountMax = 1, m_chance = 1f, m_onePerPlayer = true, m_levelMultiplier = false }); // one per player, like the Elder's key
             var plain = PrefabManager.Cache.GetPrefab<GameObject>("Feathers");
             if (plain != null) drop.m_drops.Add(new CharacterDrop.Drop { m_prefab = plain, m_amountMin = 20, m_amountMax = 30, m_chance = 1f, m_levelMultiplier = false });
 
-            Recolour(boss, 0.6f);   // same browns as the cape
+            Recolour(boss, 0f, true);   // light brown all over, like its feathers
+            BigRagdoll(boss);
+            if (trophy != null)
+            {
+                // The Volture trophy, light brown like the eagle and six times the size. Its "attach" child is the
+                // visible trophy, both when dropped and when hung on an item stand.
+                Recolour(trophy, 0f, true);
+                var attach = trophy.transform.Find("attach");
+                if (attach != null) attach.localScale *= 6f;
+                else trophy.transform.localScale *= 6f;
+            }
             Silence(boss);
             boss.AddComponent<EagleVoice>();
+            boss.AddComponent<BossFlight>();
             GlowingEyes(boss);
             CreatureManager.Instance.AddCreature(new CustomCreature(boss, false));
             YggdrasilPlugin.Log.LogInfo("Hræsvelgr registered");
+        }
+
+        /// <summary>Its body when it dies: the Volture's ragdoll, at the eagle's size and colour (not a small Volture).</summary>
+        private static void BigRagdoll(GameObject boss)
+        {
+            var c = boss.GetComponent<Character>();
+            if (c?.m_deathEffects?.m_effectPrefabs == null) return;
+            foreach (var e in c.m_deathEffects.m_effectPrefabs)
+            {
+                if (e.m_prefab == null || e.m_prefab.GetComponent<Ragdoll>() == null) continue;
+                var rag = PrefabManager.Instance.CreateClonedPrefab(e.m_prefab.name + "_" + BossName, e.m_prefab);
+                var nv = rag.GetComponent<ZNetView>();
+                if (nv != null) nv.m_syncInitialScale = true;        // every player sees it at full size
+                Recolour(rag, 0f, true);
+                PrefabManager.Instance.AddPrefab(new CustomPrefab(rag, false));
+                e.m_prefab = rag;
+                e.m_inheritParentScale = true;                       // takes the eagle's scale
+                YggdrasilPlugin.Log.LogInfo($"Hræsvelgr ragdoll: {rag.name}");
+            }
+        }
+
+        // Its body when it dies: saved at the eagle's full size, so every player sees it that size (the effect
+        // only scales the local copy).
+        [HarmonyPatch(typeof(Humanoid), "OnRagdollCreated")]
+        private static class RagdollSize
+        {
+            private static void Postfix(Humanoid __instance, Ragdoll ragdoll)
+            {
+                if (ragdoll == null || Utils.GetPrefabName(__instance.gameObject) != BossName) return;
+                ragdoll.transform.localScale = __instance.transform.localScale;
+                ragdoll.GetComponent<ZNetView>()?.SetLocalScale(__instance.transform.localScale);
+            }
         }
 
         /// <summary>Takes out the Volture's own calls (eagles hunt in silence; it gets its own voice instead).</summary>
@@ -307,6 +513,48 @@ namespace Yggdrasil
         }
 
         /// <summary>Silent until it fights you; then a call every few seconds. A cry when it dies.</summary>
+        /// <summary>
+        /// Lands and takes off like Moder: after a while in the air it comes down near you (on the ground it bites,
+        /// claws and breathes frost), and after a while on the ground it takes off again. The game's own version of
+        /// this didn't work for it (it measures its height with a ray that can stop on anything).
+        /// </summary>
+        private class BossFlight : MonoBehaviour
+        {
+            private const float AirTime = 20f, GroundTime = 25f, LandBelow = 40f;
+            private Character _c;
+            private ZNetView _nv;
+            private float _timer;
+            private static int _mask;
+
+            private void Awake()
+            {
+                _c = GetComponent<Character>();
+                _nv = GetComponent<ZNetView>();
+                var ai = GetComponent<BaseAI>();
+                if (ai != null) ai.m_randomFly = false;          // ours instead
+                if (_mask == 0) _mask = LayerMask.GetMask("Default", "static_solid", "Default_small", "piece", "terrain");
+            }
+
+            private float Altitude()
+            {
+                return Physics.Raycast(transform.position + Vector3.up, Vector3.down, out var hit, 2000f, _mask, QueryTriggerInteraction.Ignore)
+                    ? transform.position.y - hit.point.y : 2000f;
+            }
+
+            private void Update()
+            {
+                if (_c == null || _nv == null || !_nv.IsValid() || !_nv.IsOwner() || _c.IsDead()) return;
+                _timer += Time.deltaTime;
+                float alt = Altitude();
+                if (_c.InAttack() || _c.IsStaggering()) return;
+                if (_c.IsFlying())
+                {
+                    if (_timer > AirTime && alt < LandBelow) { _c.Land(); _timer = 0f; }
+                }
+                else if (_timer > GroundTime) { _c.TakeOff(); _timer = 0f; }
+            }
+        }
+
         private class EagleVoice : MonoBehaviour
         {
             private Character _c;
@@ -352,15 +600,18 @@ namespace Yggdrasil
             }
         }
 
-        /// <summary>Red glowing eyes: two small, unlit red spheres either side of the head bone, plus a red light.</summary>
+        /// <summary>Yellow eyes: two small yellow spheres either side of the head bone (lit normally, no glow).</summary>
         private static void GlowingEyes(GameObject boss)
         {
             var bones = boss.GetComponentsInChildren<Transform>(true);
-            YggdrasilPlugin.Log.LogInfo("Hræsvelgr bones: " + string.Join(", ", bones.Select(b => b.name)));
             var head = bones.FirstOrDefault(b => b.name.ToLowerInvariant() == "head")
                        ?? bones.FirstOrDefault(b => b.name.ToLowerInvariant().Contains("head") && !b.name.ToLowerInvariant().Contains("end"));
             if (head == null) { YggdrasilPlugin.Log.LogWarning("Hræsvelgr: no head bone for the eyes"); return; }
-            var mat = new Material(Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color")) { color = new Color(1f, 0.08f, 0.02f) };
+            // The eagle's own (lit) material on a plain white texture, tinted yellow: yellow, but no glow.
+            var baseMat = boss.GetComponentsInChildren<Renderer>(true).Select(r => r.sharedMaterial).FirstOrDefault(m => m != null);
+            if (baseMat == null) { YggdrasilPlugin.Log.LogWarning("Hræsvelgr: no material for the eyes"); return; }
+            var mat = new Material(baseMat) { name = "Hraesvelgr_Eye", mainTexture = Texture2D.whiteTexture, color = new Color(1f, 0.85f, 0.05f) };
+            if (mat.HasProperty("_MetalColor")) mat.SetColor("_MetalColor", Color.black);
             var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             var mesh = sphere.GetComponent<MeshFilter>().sharedMesh;
             Object.Destroy(sphere);
@@ -378,18 +629,10 @@ namespace Yggdrasil
                 r.sharedMaterial = mat;
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            var lightGo = new GameObject("EyeGlow");
-            lightGo.transform.SetParent(head, false);
-            var l = lightGo.AddComponent<Light>();
-            l.type = LightType.Point;
-            l.color = new Color(1f, 0.1f, 0.05f);
-            l.range = 2.5f * Scale;          // lights do not scale with the bird
-            l.intensity = 3f;
-            YggdrasilPlugin.Log.LogInfo($"Hræsvelgr eyes on bone '{head.name}' (bone scale {lossy:F3})");
         }
 
         /// <summary>Remaps the Volture's colours to a sea eagle's: dark brown body, lighter brown, pale cream.</summary>
-        private static void Recolour(GameObject go, float lift = 0f)
+        private static void Recolour(GameObject go, float lift = 0f, bool light = false)
         {
             var done = new Dictionary<Texture, Texture2D>();
             foreach (var r in go.GetComponentsInChildren<Renderer>(true))
@@ -399,7 +642,7 @@ namespace Yggdrasil
                 {
                     if (mats[i] == null || !mats[i].HasProperty("_MainTex") || mats[i].mainTexture == null) continue;
                     var src = mats[i].mainTexture;
-                    if (!done.TryGetValue(src, out var tex)) done[src] = tex = EagleTexture(src, new Rect(0, 0, src.width, src.height), lift);
+                    if (!done.TryGetValue(src, out var tex)) done[src] = tex = EagleTexture(src, new Rect(0, 0, src.width, src.height), lift, light);
                     mats[i] = new Material(mats[i]) { name = mats[i].name + "_eagle", mainTexture = tex };
                     if (mats[i].HasProperty("_Color")) mats[i].color = Color.white;
                     // The feather cape has a blue metallic sheen (_MetalColor), which turned the brown greenish.
@@ -409,17 +652,22 @@ namespace Yggdrasil
             }
         }
 
-        private static Sprite BrownSprite(Sprite src)
+        private static Sprite LightBrownSprite(Sprite src) => BrownSprite(src, true);
+
+        private static Sprite BrownSprite(Sprite src) => BrownSprite(src, false);
+
+        private static Sprite BrownSprite(Sprite src, bool light, float lift = 0.3f)
         {
             if (src == null) return null;
             var r = src.textureRect;
-            var t = EagleTexture(src.texture, r, 0.3f);
+            var t = EagleTexture(src.texture, r, lift, light);
             return Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f), src.pixelsPerUnit);
         }
 
         /// <param name="lift">0 keeps the darks dark brown; higher lifts everything towards lighter browns
         /// (for dark sources like the black feather cape).</param>
-        private static Texture2D EagleTexture(Texture src, Rect area, float lift = 0f)
+        /// <param name="light">Light brown all over (only a little shading), like a feather.</param>
+        private static Texture2D EagleTexture(Texture src, Rect area, float lift = 0f, bool light = false)
         {
             var rt = RenderTexture.GetTemporary(src.width, src.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             Graphics.Blit(src, rt);
@@ -436,7 +684,8 @@ namespace Yggdrasil
             {
                 Color c = px[i];
                 float l = Mathf.Clamp01(lift + c.grayscale * 1.15f * (1f - lift * 0.6f));
-                var o = l < 0.55f ? Color.Lerp(dark, mid, l / 0.55f) : Color.Lerp(mid, pale, Mathf.SmoothStep(0f, 1f, (l - 0.55f) / 0.45f));
+                var o = light ? Color.Lerp(new Color(0.50f, 0.34f, 0.17f), new Color(0.82f, 0.65f, 0.42f), Mathf.Clamp01(c.grayscale * 1.4f))
+                    : l < 0.55f ? Color.Lerp(dark, mid, l / 0.55f) : Color.Lerp(mid, pale, Mathf.SmoothStep(0f, 1f, (l - 0.55f) / 0.45f));
                 o.a = c.a;
                 px[i] = o;
             }
@@ -480,7 +729,6 @@ namespace Yggdrasil
                 var b = Bounds(n);
                 float h = b.size.y > 0.5f ? b.size.y : 4f;
                 if (b.size.y > 0.5f) n.transform.position += Vector3.up * (y - b.min.y);   // sit its bottom on the layer below
-                YggdrasilPlugin.Log.LogInfo($"Nest layer {i}: height {b.size.y:F1} m, bottom at {y - Nest.y:F1} m");
                 y += h * 0.6f;                                                   // next one overlaps a little
             }
             for (int i = 0; i < 9; i++)
@@ -558,49 +806,38 @@ namespace Yggdrasil
 
             public string GetHoverText()
             {
-                var s = "Hræsvelgr's nest\n[<color=yellow><b>1-8</b></color>] Offer " + EggsNeeded + " Volture eggs";
+                var s2 = "Hræsvelgr's nest\n[<color=yellow><b>E</b></color>] Call Hræsvelgr";
                 if (ZoneSystem.instance != null && ZoneSystem.instance.GetGlobalKey(DefeatedKey))
-                    s += "\n[<color=yellow><b>E</b></color>] Take Hræsvelgr's power";
-                return s;
+                    s2 += "\n[<color=yellow><b>Shift + E</b></color>] Take Hræsvelgr's power";
+                return s2;
             }
 
             public bool Interact(Humanoid user, bool hold, bool alt)
             {
                 if (hold || !(user is Player p)) return false;
-                if (ZoneSystem.instance == null || !ZoneSystem.instance.GetGlobalKey(DefeatedKey))
+                if (alt)
                 {
-                    p.Message(MessageHud.MessageType.Center, "Offer " + EggsNeeded + " Volture eggs to call the eagle");
-                    return false;
-                }
-                p.SetGuardianPower(PowerName);
-                TakePowerEffects(transform.position, p);
-                p.Message(MessageHud.MessageType.Center, "Hræsvelgr's power is yours");
-                return true;
-            }
-
-            public bool UseItem(Humanoid user, ItemDrop.ItemData item)
-            {
-                if (!(user is Player p)) return false;
-                if (item?.m_dropPrefab == null || item.m_dropPrefab.name != "VoltureEgg")
-                {
-                    p.Message(MessageHud.MessageType.Center, "The nest wants Volture eggs");
-                    return true;
-                }
-                var inv = p.GetInventory();
-                if (inv.CountItems(item.m_shared.m_name) < EggsNeeded)
-                {
-                    p.Message(MessageHud.MessageType.Center, "You need " + EggsNeeded + " Volture eggs");
+                    if (ZoneSystem.instance == null || !ZoneSystem.instance.GetGlobalKey(DefeatedKey))
+                    {
+                        p.Message(MessageHud.MessageType.Center, "Hræsvelgr has not been beaten yet");
+                        return false;
+                    }
+                    p.SetGuardianPower(PowerName);
+                    TakePowerEffects(transform.position, p);
+                    p.Message(MessageHud.MessageType.Center, "Hræsvelgr's power is yours");
                     return true;
                 }
                 if (BossNear())
                 {
                     p.Message(MessageHud.MessageType.Center, "Hræsvelgr is already here");
-                    return true;
+                    return false;
                 }
-                inv.RemoveItem(item.m_shared.m_name, EggsNeeded);
                 SpawnBoss();
                 return true;
             }
+
+            public bool UseItem(Humanoid user, ItemDrop.ItemData item) => false;
+
         }
     }
 }
