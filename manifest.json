@@ -1,0 +1,10 @@
+{
+    "name": "Yggdrasil",
+    "version_number": "1.0.0",
+    "website_url": "https://github.com/lailoken/Yggdrasil",
+    "description": "Makes the world tree real: a colossal, solid tree you can climb, build on and explore, with living branches above the clouds.",
+    "dependencies": [
+        "denikson-BepInExPack_Valheim-5.4.2360",
+        "ValheimModding-Jotunn-2.30.3"
+    ]
+}
