@@ -1,0 +1,4 @@
+Eagle sounds: cut, pitched down about 15% and normalised from these CC0 (public domain) recordings on Freesound.
+381200  Eagle Cry.wav by kaydinhamby  https://freesound.org/people/kaydinhamby/sounds/381200/
+437968  G12-35a-Eagle Cries.wav by craigsmith  https://freesound.org/people/craigsmith/sounds/437968/
+fight_*.wav: calls from 437968. death.wav: 381200.
